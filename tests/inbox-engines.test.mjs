@@ -52,7 +52,7 @@ test("settings persist only metadata, reload privately, and invalidate A-B-A", t
 
 test("local Pi catalog whitelists identifiers and authenticated providers without spawning Pi", async t => {
 	const dir = temp(t);
-	writeFileSync(join(dir, "models-store.json"), JSON.stringify({ known: { apiKey: "SECRET", models: [{ id: "m", name: "Model", apiKey: "SECRET", baseUrl: "secret-host" }, { id: "--bad" }] }, unauthenticated: { models: [{ id: "hidden" }] } }));
+	writeFileSync(join(dir, "models-store.json"), JSON.stringify({ known: { apiKey: "SECRET", models: [{ id: "m", name: "Model", apiKey: "SECRET", baseUrl: "secret-host" }, { id: "m", name: "Duplicate" }, { id: "--bad" }] }, unauthenticated: { models: [{ id: "hidden" }] } }));
 	writeFileSync(join(dir, "auth.json"), JSON.stringify({ known: { key: "SECRET" } }));
 	const piBin = executable(dir, "pi", 'throw Error("catalog must never launch Pi")');
 	const options = await discoverAssistantCatalog({ model: "flash-model", flashAvailable: true, paths: runtimePaths({ piAgentDir: dir, piBin, hermesBin: "/absent" }) });

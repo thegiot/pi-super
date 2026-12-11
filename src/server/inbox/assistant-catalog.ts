@@ -49,8 +49,10 @@ function modelsFromStore(store: Record<string, unknown>, authenticated: Set<stri
 	const models: AssistantModel[] = [];
 	for (const [provider, entry] of Object.entries(store)) {
 		if (!validModelID(provider) || !authenticated.has(provider) || !entry || typeof entry !== "object" || !("models" in entry) || !Array.isArray(entry.models)) continue;
+		const seen = new Set<string>();
 		for (const model of entry.models) {
-			if (!model || typeof model !== "object" || !validModelID(model.id)) continue;
+			if (!model || typeof model !== "object" || !validModelID(model.id) || seen.has(model.id)) continue;
+			seen.add(model.id);
 			models.push({ provider, id: model.id, label: typeof model.name === "string" ? model.name.slice(0, 120) : model.id });
 		}
 	}
