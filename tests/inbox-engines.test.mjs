@@ -209,3 +209,14 @@ test("HTTP discards pending A-B-A selections and privacy revocations for both op
 		assert.equal((await privatePending).body.error, "model_context_changed");
 	}
 });
+
+test("default assistant selects Pi openai-codex GPT-6.2-sol", async t => {
+	const dir = temp(t);
+	writeFileSync(join(dir, "models-store.json"), JSON.stringify({ "openai-codex": { models: [{ id: "gpt-6.2-sol" }, { id: "other" }] } }));
+	writeFileSync(join(dir, "auth.json"), JSON.stringify({ "openai-codex": {} }));
+	writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "openai-codex", defaultModel: "other" }));
+	const piBin = executable(dir, "pi", "");
+	const options = await discoverAssistantCatalog({ model: "flash-model", flashAvailable: true, paths: runtimePaths({ piAgentDir: dir, piBin, hermesBin: "/absent" }) });
+	assert.deepEqual(options.default, { engine: "pi", provider: "openai-codex", model: "gpt-6.2-sol" });
+	assert.deepEqual(options.engines[1].default, { provider: "openai-codex", model: "gpt-6.2-sol" });
+});

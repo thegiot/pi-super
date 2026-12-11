@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Assistant, AssistantError, assistantInstructions, validateAssistantAnswer, type AssistantAnswer, type AssistantRequest } from "./assistant.js";
-import { discoverAssistantCatalog, runtimePaths, type AssistantCatalog, type AssistantRuntimePaths } from "./assistant-catalog.js";
+import { discoverAssistantCatalog, preferredPiAvailable, runtimePaths, type AssistantCatalog, type AssistantRuntimePaths } from "./assistant-catalog.js";
 import { AssistantSettings, type AssistantSelection } from "./assistant-settings.js";
 import { runAssistantProcess } from "./assistant-process.js";
 
@@ -33,7 +33,7 @@ export class AssistantEngines {
 	}
 	private readonly runtime: InboxAssistantRuntime;
 
-	configured(): boolean { return this.flash.configured(); }
+	configured(): boolean { return preferredPiAvailable(this.paths) || this.flash.configured(); }
 
 	options(): Promise<AssistantCatalog> {
 		if (this.runtime.catalog) return Promise.resolve(structuredClone(this.runtime.catalog));

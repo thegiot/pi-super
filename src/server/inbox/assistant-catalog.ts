@@ -57,6 +57,12 @@ function modelsFromStore(store: Record<string, unknown>, authenticated: Set<stri
 	return models;
 }
 
+export function preferredPiAvailable(paths: Required<AssistantRuntimePaths>): boolean {
+	const auth = new Set(Object.keys(readObject(join(paths.piAgentDir, "auth.json"))));
+	return executable(paths.piBin) && modelsFromStore(readObject(join(paths.piAgentDir, "models-store.json")), auth)
+		.some((m) => m.provider === "openai-codex" && m.id === "gpt-6.2-sol");
+}
+
 // Parsing YAML with the installed Hermes interpreter avoids initializing its agent,
 // credential lifecycle, MCP servers or a network-backed model catalog.
 const HERMES_CATALOG = `import json, pathlib, sys, yaml
@@ -91,7 +97,8 @@ export async function discoverAssistantCatalog(args: {
 	const flashDefault = { provider: args.provider ?? "responses", model: args.model };
 	const piModels = modelsFromStore(readObject(join(paths.piAgentDir, "models-store.json")), new Set(Object.keys(readObject(join(paths.piAgentDir, "auth.json")))));
 	const piSettings = readObject(join(paths.piAgentDir, "settings.json"));
-	const piDefault = piModels.find((m) => m.provider === piSettings.defaultProvider && m.id === piSettings.defaultModel) ?? piModels[0];
+	const preferred = { provider: "openai-codex", model: "gpt-6.2-sol" };
+	const piDefault = piModels.find((m) => m.provider === preferred.provider && m.id === preferred.model) ?? piModels.find((m) => m.provider === piSettings.defaultProvider && m.id === piSettings.defaultModel) ?? piModels[0];
 	let hermesModels: AssistantModel[] = [];
 	let hermesDefault = { provider: "", model: "" };
 	if (executable(paths.hermesBin) && executable(paths.hermesPython)) {
@@ -105,7 +112,8 @@ export async function discoverAssistantCatalog(args: {
 		} catch { /* An absent profile is an unavailable engine, never a server failure. */ }
 	}
 	return {
-		default: { engine: "flash", ...flashDefault },
+		default: executable(paths.piBin) && piModels.some((m) => m.provider === preferred.provider && m.id === preferred.model)
+			? { engine: "pi", ...preferred } : { engine: "flash", ...flashDefault },
 		engines: [
 			{ id: "flash", label: "Flash", available: args.flashAvailable, models: [{ provider: flashDefault.provider, id: args.model, label: `${args.providerLabel ?? "Responses API"} · ${args.model}` }], default: flashDefault },
 			{ id: "pi", label: "Pi", available: executable(paths.piBin) && piModels.length > 0, models: piModels, default: { provider: piDefault?.provider ?? "", model: piDefault?.id ?? "" } },

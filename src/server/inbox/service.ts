@@ -1,3 +1,4 @@
+import { convert } from "html-to-text";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { type ImportanceBridge, type ImportanceEvaluation } from "./importance.js";
@@ -346,7 +347,7 @@ export class InboxService extends EventEmitter {
 				timestamp: m.timestamp,
 				isSender: m.isSender === true || this.selfIDs.has(m.senderID),
 				...(m.senderName ? { from: m.senderName } : {}),
-				...(m.text !== undefined ? { text: m.text } : {}),
+				...(m.text !== undefined ? { text: messageText(m.text) } : {}),
 				attachments: (m.attachments ?? []).map((a) => ({ kind: attachmentKind(a), name: a.fileName })),
 			})),
 		};
@@ -816,7 +817,7 @@ export class InboxService extends EventEmitter {
 			...(m.senderName ? { senderName: m.senderName } : {}),
 			isSender: m.isSender === true || this.selfIDs.has(m.senderID),
 			kind: kindOf(m.type),
-			...(!deleted && m.text !== undefined ? { text: m.text } : {}),
+			...(!deleted && m.text !== undefined ? { text: messageText(m.text) } : {}),
 			edited: m.editedTimestamp !== undefined && m.editedTimestamp !== null,
 			deleted,
 			...(m.linkedMessageID ? { linkedMessageID: m.linkedMessageID } : {}),
@@ -929,8 +930,19 @@ function sortMessages(items: BMessage[]): BMessage[] {
 	return [...items].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) || (a.sortKey < b.sortKey ? -1 : 1));
 }
 
+/** Beeper sometimes returns rich message bodies in its text field. Convert only
+ * recognized markup to inert text so untrusted message HTML never runs in our origin. */
+export function messageText(text: string): string {
+	if (!/<\/?(?:p|br|div|span|a|strong|em|b|i|ul|ol|li|blockquote|pre|code)\b[^>]*>/i.test(text)) return text;
+	return convert(text, { wordwrap: false, selectors: [
+		{ selector: "a", options: { ignoreHref: false, hideLinkHrefIfSameAsText: true } },
+		{ selector: "img", format: "skip" },
+		{ selector: "script", format: "skip" },
+		{ selector: "style", format: "skip" },
+	] });
+}
 function previewView(m: BMessage, selfIDs: ReadonlySet<string>): NonNullable<ChatSummary["preview"]> {
-	const text = m.isDeleted || m.text === undefined ? undefined : truncate(m.text, MAX_PREVIEW_CHARS);
+	const text = m.isDeleted || m.text === undefined ? undefined : truncate(messageText(m.text), MAX_PREVIEW_CHARS);
 	return {
 		kind: kindOf(m.type),
 		...(text !== undefined ? { text } : {}),

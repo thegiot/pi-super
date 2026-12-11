@@ -72,7 +72,7 @@ describe("assistant over HTTP", () => {
 		]);
 		const empty = join(stateDir, "client");
 		mkdirSync(empty, { recursive: true });
-		server = createServer({ ...cfg, clientDir: empty, metaDir: empty, inboxDir: empty }, TOKEN);
+		server = createServer({ ...cfg, clientDir: empty, metaDir: empty, inboxDir: empty, inboxAssistantRuntime: { paths: { piAgentDir: empty, piBin: "/absent", hermesBin: "/absent" } } }, TOKEN);
 		await new Promise((resolve) => server.http.listen(0, "127.0.0.1", resolve));
 		port = server.http.address().port;
 		server.inbox.start();
