@@ -579,3 +579,29 @@ describe("outbox over HTTP and the inbox socket", () => {
 		assertOnlyReadsAndSends(env.fake);
 	});
 });
+
+test("uncertain sends reconcile automatically without another send or negative guesses", async () => {
+	const env = await setup({ plan: { hang: true, deliver: false }, tunables: { sweepMs: 40 } });
+	try {
+		const created = await env.outbox.create({ key: key(), chatID: CHAT, text: "late delivery" });
+		await env.outbox.confirm(created.intent.id, created.confirmToken);
+		assert.equal((await env.outbox.settle(created.intent.id)).state, "uncertain");
+		await sleep(200);
+		assert.equal(env.outbox.get(created.intent.id).state, "uncertain");
+		env.fake.addMessage(CHAT, { id: "late-auto", senderID: "@self-wa:wa.test", isSender: true, text: "late delivery", timestamp: new Date().toISOString(), sortKey: "999999999999999" });
+		await until(() => env.outbox.get(created.intent.id).state === "sent");
+		assert.equal(env.fake.sends.length, 1);
+	} finally { await env.close(); }
+});
+
+test("a matching message still pending is not reported as sent", async () => {
+	const env = await setup({ plan: { hang: true, deliver: false }, tunables: { sweepMs: 10000 } });
+	try {
+		const created = await env.outbox.create({ key: key(), chatID: CHAT, text: "still pending" });
+		await env.outbox.confirm(created.intent.id, created.confirmToken);
+		assert.equal((await env.outbox.settle(created.intent.id)).state, "uncertain");
+		env.fake.addMessage(CHAT, { id: "pending-match", senderID: "@self-wa:wa.test", isSender: true, text: "still pending", timestamp: new Date().toISOString(), sortKey: "999999999999999", sendStatus: { status: "PENDING" } });
+		assert.equal((await env.outbox.reconcile(created.intent.id)).state, "uncertain");
+		assert.equal(env.fake.sends.length, 1);
+	} finally { await env.close(); }
+});

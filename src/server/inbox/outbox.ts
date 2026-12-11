@@ -358,7 +358,7 @@ export class Outbox extends EventEmitter {
 	 * sent at or after the send attempt. Repeated misses (3 over ≥2 minutes by
 	 * default) settle on `not_found`.
 	 */
-	async reconcile(id: string): Promise<OutboxIntentView> {
+	async reconcile(id: string, countMiss = true): Promise<OutboxIntentView> {
 		const intent = this.require(id);
 		if (intent.state !== "uncertain") return this.view(intent);
 		let page: { items: BMessage[] };
@@ -368,6 +368,8 @@ export class Outbox extends EventEmitter {
 			if (err instanceof BeeperError) throw new InboxError(503, "beeper_unavailable");
 			throw err;
 		}
+		// Another reconciliation may have completed while Beeper was responding.
+		if (intent.state !== "uncertain") return this.view(intent);
 		const selfIDs = this.chats.sendContext(intent.chatID)?.selfIDs ?? new Set<string>();
 		const sentAtMs = Date.parse(intent.sentAt ?? intent.createdAt);
 		const match = page.items.find(
@@ -380,6 +382,7 @@ export class Outbox extends EventEmitter {
 		);
 		if (match) {
 			const status = match.sendStatus?.status;
+			if (status === "PENDING") return this.view(intent);
 			if (status === "FAIL_RETRIABLE" || status === "FAIL_PERMANENT") {
 				intent.reason = match.sendStatus?.reason ?? status.toLowerCase();
 				this.transition(intent, "failed");
@@ -388,6 +391,7 @@ export class Outbox extends EventEmitter {
 			}
 			return this.view(intent);
 		}
+		if (!countMiss) return this.view(intent);
 		intent.reconcileMisses = (intent.reconcileMisses ?? 0) + 1;
 		intent.firstMissAt ??= this.clock().toISOString();
 		this.save();
@@ -404,7 +408,12 @@ export class Outbox extends EventEmitter {
 	/** Expires stale tokens and prunes finalized intents past their retention. */
 	sweep(): void {
 		const now = this.clock().getTime();
-		for (const intent of this.intents.values()) this.expireIfNeeded(intent);
+		for (const intent of this.intents.values()) {
+			this.expireIfNeeded(intent);
+			// Background reads only confirm positive evidence; missed reads must not
+			// turn an unknown outcome into permission to send again.
+			if (!this.stopped && intent.state === "uncertain") void this.reconcile(intent.id, false).catch(() => {});
+		}
 		let pruned = false;
 		for (const intent of [...this.intents.values()]) {
 			if (intent.finalAt && now - Date.parse(intent.finalAt) > this.retainFinalMs) {
