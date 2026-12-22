@@ -25,7 +25,22 @@ export interface Config {
 	authMode: "auto" | "token" | "passkey";
 	/** keep accepting the bearer token even once passkeys are enrolled (scripts, tests) */
 	allowToken: boolean;
+	/** Advertised HTTPS origin for device pairing (does not change the bind address). */
+	pairOrigin?: string;
 	allowedOrigins: string[] | undefined; // undefined => same-host only
+	/** the unified inbox (src/server/inbox): view of a local Beeper Desktop plus controlled send */
+	inbox: boolean;
+	beeperUrl: string;
+	beeperTokenFile: string;
+	inboxDir: string;
+	/** test-only: shrunken outbox timings (import type, never a CLI flag) */
+	inboxOutbox?: import("./inbox/outbox.js").OutboxTunables;
+	/** Runtime paths and synthetic acceptance fixtures, never supplied by a browser. */
+	inboxAssistantRuntime?: import("./inbox/assistant-engines.js").InboxAssistantRuntime;
+	/** OpenAI-compatible Responses API base URL of the assistant's model provider */
+	llmUrl: string;
+	llmModel: string;
+	llmKeyFile: string;
 }
 
 export interface ParsedArgs extends Config {
@@ -60,6 +75,13 @@ Options:
       --no-herdr          Disable herdr integration entirely
       --herdr-bin <path>  herdr binary for the meta agent (default: herdr from PATH)
       --origin <url>      Extra allowed WebSocket Origin (repeatable)
+      --beeper-url <url>  Beeper Desktop local API (default http://127.0.0.1:23373)
+      --beeper-token-file <path>
+                          Beeper access token (default <state-dir>/beeper-token)
+      --no-inbox          Disable the unified inbox
+      --llm-url <url>     Assistant model provider, Responses API base (default https://open.bigmodel.cn/api/v1)
+      --llm-model <m>     Assistant model (default glm-5.3-flash)
+      --llm-key-file <p>  Assistant API key (default <state-dir>/llm-key)
       --auth <mode>       auto (default) | token | passkey
                           auto: the token works until you enrol a passkey, then it doesn't
       --allow-token       Keep accepting the bearer token alongside passkeys
@@ -68,6 +90,8 @@ Options:
                           Remove an enrolled passkey and exit
       --logout            Revoke all passkey sessions and exit
       --reset-token       Generate a fresh access token and exit
+      --pair-url <origin> Advertise a reachable HTTPS origin and print a temporary pairing QR
+                          (HTTP allowed only for localhost; does not open a tunnel)
       --url               Print the access URL and exit
   -h, --help              Show this help
 `;
@@ -92,6 +116,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
 		authMode: "auto",
 		allowToken: false,
 		allowedOrigins: undefined,
+		inbox: true,
+		beeperUrl: process.env.PI_SUPER_BEEPER_URL ?? "http://127.0.0.1:23373",
+		beeperTokenFile: process.env.PI_SUPER_BEEPER_TOKEN_FILE ?? "",
+		inboxDir: "",
+		llmUrl: process.env.PI_SUPER_LLM_URL ?? "https://open.bigmodel.cn/api/v1",
+		llmModel: process.env.PI_SUPER_LLM_MODEL ?? "glm-5.3-flash",
+		llmKeyFile: process.env.PI_SUPER_LLM_KEY_FILE ?? "",
 		listPasskeys: false,
 		removePasskey: undefined,
 		logout: false,
@@ -178,9 +209,42 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			case "--origin":
 				origins.push(next());
 				break;
+			case "--beeper-url": {
+				const value = next();
+				if (!/^https?:\/\//.test(value)) throw new Error("--beeper-url must be an http(s) URL");
+				cfg.beeperUrl = value;
+				break;
+			}
+			case "--beeper-token-file":
+				cfg.beeperTokenFile = next();
+				break;
+			case "--no-inbox":
+				cfg.inbox = false;
+				break;
+			case "--llm-url": {
+				const value = next();
+				if (!/^https?:\/\//.test(value)) throw new Error("--llm-url must be an http(s) URL");
+				cfg.llmUrl = value;
+				break;
+			}
+			case "--llm-model":
+				cfg.llmModel = next();
+				break;
+			case "--llm-key-file":
+				cfg.llmKeyFile = next();
+				break;
 			case "--reset-token":
 				cfg.resetToken = true;
 				break;
+			case "--pair-url": {
+				const u = new URL(next());
+				if (u.username || u.password || u.search || u.hash || u.pathname !== "/" ||
+					(u.protocol !== "https:" && !(u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)))) {
+					throw new Error("--pair-url requires an HTTPS origin (HTTP only on loopback)");
+				}
+				cfg.pairOrigin = u.origin;
+				break;
+			}
 			case "--url":
 				cfg.printUrl = true;
 				break;
@@ -193,6 +257,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 		}
 	}
 	if (origins.length > 0) cfg.allowedOrigins = origins;
+	if (!cfg.beeperTokenFile) cfg.beeperTokenFile = join(cfg.stateDir, "beeper-token");
+	if (!cfg.llmKeyFile) cfg.llmKeyFile = join(cfg.stateDir, "llm-key");
 	if (!Number.isFinite(cfg.port) || cfg.port <= 0 || cfg.port > 65535) throw new Error("invalid --port");
 	return cfg;
 }
@@ -225,6 +291,13 @@ export function migrateLegacyStateDir(stateDir: string): void {
 /** dist/server/config.js -> dist/client */
 export function defaultClientDir(moduleDir: string): string {
 	const candidates = [join(moduleDir, "..", "client"), join(moduleDir, "..", "..", "dist", "client")];
+	for (const c of candidates) if (existsSync(join(c, "index.html"))) return c;
+	return candidates[0]!;
+}
+
+/** dist/server/config.js -> dist/inbox */
+export function defaultInboxDir(moduleDir: string): string {
+	const candidates = [join(moduleDir, "..", "inbox"), join(moduleDir, "..", "..", "dist", "inbox")];
 	for (const c of candidates) if (existsSync(join(c, "index.html"))) return c;
 	return candidates[0]!;
 }

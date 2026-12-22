@@ -10,16 +10,19 @@
  * Bluetooth audio routing, and background lifecycle.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
+import { startFakeBeeper } from "./fixtures/fake-beeper.mjs";
+import { startFakeLlm } from "./fixtures/fake-llm.mjs";
 
 const KEEP = process.argv.includes("--keep");
+const INBOX_ONLY = process.argv.includes("--inbox-only");
 const CHROME = process.env.CHROME_BIN ?? "google-chrome";
-const PORT = 8796;
-const CDP_PORT = 9334;
-const SOCKET = "mobiletest";
+const PORT = Number(process.env.SHOTS_PORT ?? 8796);
+const CDP_PORT = Number(process.env.SHOTS_CDP_PORT ?? 9334);
+const SOCKET = `mobiletest-${process.pid}`;
 const STATE_DIR = mkdtempSync(join(tmpdir(), "pi-super-mobile-"));
 const SHOTS = "/tmp/pi-super-shots";
 
@@ -118,9 +121,37 @@ async function main() {
 
 	const fakeHerdr = new URL("./fixtures/fake-herdr.mjs", import.meta.url).pathname;
 	const herdrArgvLog = join(STATE_DIR, "herdr-argv.log");
+	// the inbox reads a synthetic Beeper, never a real account
+	const fakeBeeper = await startFakeBeeper();
+	cleanups.push(() => fakeBeeper.close());
+	const beeperTokenFile = join(STATE_DIR, "beeper-token");
+	writeFileSync(beeperTokenFile, `${fakeBeeper.token}\n`, { mode: 0o600 });
+	// the assistant's model provider is faked too: no request leaves the machine
+	const fakeLlm = await startFakeLlm();
+	cleanups.push(() => fakeLlm.close());
+	const llmKeyFile = join(STATE_DIR, "llm-key");
+	writeFileSync(llmKeyFile, "fake-llm-key\n", { mode: 0o600 });
 	const server = spawn(
 		"node",
-		["dist/server/index.js", "-L", SOCKET, "-s", "phone", "--port", String(PORT), "--herdr-machines", "auto"],
+		[
+			"dist/server/index.js",
+			"-L",
+			SOCKET,
+			"-s",
+			"phone",
+			"--port",
+			String(PORT),
+			"--herdr-machines",
+			"auto",
+			"--beeper-url",
+			fakeBeeper.url,
+			"--beeper-token-file",
+			beeperTokenFile,
+			"--llm-url",
+			fakeLlm.url,
+			"--llm-key-file",
+			llmKeyFile,
+		],
 		{
 			cwd: new URL("..", import.meta.url).pathname,
 			env: {
@@ -129,7 +160,7 @@ async function main() {
 				PI_SUPER_HERDR_BIN: fakeHerdr,
 				FAKE_HERDR_ARGV_LOG: herdrArgvLog,
 			},
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["ignore", openSync(join(STATE_DIR, "server.log"), "w"), openSync(join(STATE_DIR, "server.log"), "a")],
 		},
 	);
 	cleanups.push(() => server.kill());
@@ -151,6 +182,7 @@ async function main() {
 		{ stdio: ["ignore", "pipe", "pipe"] },
 	);
 	cleanups.push(() => chrome.kill());
+	await new Promise((resolve, reject) => { chrome.once("spawn", resolve); chrome.once("error", reject); });
 	let target;
 	for (let i = 0; i < 60 && !target; i++) {
 		await wait(250);
@@ -182,6 +214,434 @@ async function main() {
 		}
 	};
 	await c.shot("01-default-view");
+	// ---- inbox (M1): list, filters, chats, degraded states and the desktop split, on the fake Beeper
+	const phone = () => c.send("Emulation.setDeviceMetricsOverride", { ...DEVICE, screenWidth: DEVICE.width, screenHeight: DEVICE.height });
+	const desktop = (width, height) =>
+		c.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false, screenWidth: width, screenHeight: height });
+	const inboxPage = async (path, settle = 2200) => {
+		await c.send("Page.navigate", { url: `http://127.0.0.1:${PORT}${path}` });
+		await wait(settle);
+	};
+	const clickText = (sel, re) =>
+		c.evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => ${re}.test(e.textContent.trim())); if (!el) return false; el.click(); return true; })()`);
+	const FACTS = `(() => {
+    const vis = (e) => !!e && !!(e.offsetWidth || e.offsetHeight);
+    const targets = [...document.querySelectorAll("button, a.row, a.icon-btn, a.back, [role=tab]")].filter(vis);
+    const small = targets.map(b => { const r = b.getBoundingClientRect(); return { t: (b.getAttribute("aria-label") || b.textContent).trim().slice(0, 24), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(x => x.h < 48 || x.w < 48);
+    const sendLike = [...document.querySelectorAll("button, a")].map(b => b.textContent.trim()).filter(t => /invia|rivedi|send|segna come letto|mark as read/i.test(t));
+    const list = document.querySelector(".list-col");
+    const detail = document.querySelector(".detail-col");
+    return {
+      url: location.pathname,
+      rows: document.querySelectorAll("ul.list li").length,
+      tabs: [...document.querySelectorAll("[role=tab]")].map(t => ({ label: t.textContent.trim(), selected: t.getAttribute("aria-selected") === "true" })),
+      tabCounts: [...document.querySelectorAll("[role=tab] .count")].map(c => c.textContent),
+      banners: [...document.querySelectorAll(".banner")].map(b => b.textContent.replace(/\\s+/g, " ").trim()),
+      messages: document.querySelectorAll("article.bubble").length,
+      images: document.querySelectorAll("article.bubble img").length,
+      placeholders: [...document.querySelectorAll("article.bubble .placeholder")].map(p => p.textContent.trim()),
+      menuItems: [...document.querySelectorAll("[role=menuitem]")].map(m => m.textContent.trim()),
+      textareas: document.querySelectorAll("textarea").length,
+      sendLike,
+      smallTargets: small.slice(0, 5),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      listWidth: list ? Math.round(list.getBoundingClientRect().width) : 0,
+      detailVisible: !!detail && vis(detail),
+      empty: (document.querySelector(".empty h2") || {}).textContent ?? null,
+      subtitle: (document.querySelector(".topbar .subtitle") || {}).textContent ?? null,
+    };
+  })()`;
+	const chatId = (id) => `/inbox/chat/${encodeURIComponent(id)}`;
+
+	phone();
+	await inboxPage("/inbox/");
+	const listReply = await c.evaluate(FACTS);
+	await c.shot("inbox-01-list-reply");
+	await clickText("[role=tab]", "/Non letti/");
+	await wait(900);
+	const listUnread = await c.evaluate(FACTS);
+	await c.shot("inbox-02-list-unread");
+	await clickText("[role=tab]", "/Tutte/");
+	await wait(900);
+	const listAll = await c.evaluate(FACTS);
+	await c.shot("inbox-03-list-all");
+	await clickText("[role=tab]", "/Da rispondere/");
+	await wait(900);
+
+	for (let t = 0; t < 30; t++) {
+		if (await c.evaluate(`!!document.querySelector('a.row[href*="wa-ana"]')`)) break;
+		await wait(200);
+	}
+	await c.evaluate(`document.querySelector('a.row[href*="wa-ana"]').click(); 1`);
+	await wait(1800);
+	const chatDm = await c.evaluate(FACTS);
+	await c.shot("inbox-04-chat-dm");
+
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	const chatGroup = await c.evaluate(FACTS);
+	await c.shot("inbox-05-chat-group-media");
+
+	await clickText("button", "/^Rimanda$/");
+	await wait(400);
+	const snoozeMenu = await c.evaluate(FACTS);
+	await c.shot("inbox-06-snooze-menu");
+	await clickText("button", "/^Rimanda$/");
+
+	desktop(1440, 900);
+	await inboxPage(chatId("!wc-reply:wc.test"), 2000);
+	const desk1440 = await c.evaluate(FACTS);
+	await c.shot("inbox-07-desktop-1440");
+	desktop(1024, 768);
+	await inboxPage(chatId("!wc-reply:wc.test"), 2000);
+	const desk1024 = await c.evaluate(FACTS);
+	await c.shot("inbox-08-desktop-1024");
+	phone();
+
+	await inboxPage("/inbox/");
+	await fakeBeeper.down();
+	await c.evaluate(`fetch("/api/inbox/refresh", { method: "POST", credentials: "same-origin" }).then(r => r.status)`);
+	await wait(1500);
+	const unreach = await c.evaluate(FACTS);
+	await c.shot("inbox-09-unreachable");
+
+	await fakeBeeper.up();
+	fakeBeeper.setRejectAll(true);
+	await c.evaluate(`fetch("/api/inbox/refresh", { method: "POST", credentials: "same-origin" }).then(r => r.status)`);
+	await wait(1500);
+	const unauth = await c.evaluate(FACTS);
+	await c.shot("inbox-10-unauthorized");
+
+	fakeBeeper.setRejectAll(false);
+	await c.evaluate(`fetch("/api/inbox/refresh", { method: "POST", credentials: "same-origin" }).then(r => r.status)`);
+	await c.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+	await wait(3000);
+	const badge = await c.evaluate(`(() => ({ visible: !document.getElementById("btn-inbox").hidden, text: document.getElementById("inbox-badge").textContent }))()`);
+	await c.shot("inbox-11-main-badge");
+
+	// printed here, before the terminal section below: that section can stall on some Chromium builds
+	const inboxChecks = [
+		["inbox list: reply view is the default with its six chats", listReply.tabs[0].selected && listReply.rows === 6 && listReply.tabCounts.join(",") === "6,7,12"],
+		["inbox: the unread view lists the unread chats", listUnread.tabs[1].selected && listUnread.rows === 7],
+		["inbox: the all view lists every chat but the merged duplicate", listAll.tabs[2].selected && listAll.rows === 12],
+		["inbox: phone layouts have no horizontal overflow", [listReply, listUnread, listAll, chatDm, chatGroup].every(f => f.overflow <= 0)],
+		["inbox: every touch target is at least 48px", [listReply, listUnread, chatDm, chatGroup, snoozeMenu].every(f => f.smallTargets.length === 0)],
+		["inbox: the composer offers direct send on chat pages and the list has none",
+			listReply.textareas === 0 && listReply.sendLike.length === 0 &&
+			[chatDm, chatGroup, snoozeMenu].every(f => f.textareas === 1 && f.sendLike.includes("Invia") &&
+				!f.sendLike.some(t => /segna come letto|mark as read/i.test(t)))],
+		["inbox: a DM shows messages and the read-without-confirmation notice", chatDm.messages > 0 && chatDm.banners.some(b => /senza conferma/.test(b))],
+		["inbox: the group shows an image and a labelled placeholder for the PDF", chatGroup.images >= 1 && chatGroup.placeholders.some(p => /ricetta\.pdf/.test(p))],
+		["inbox: the snooze menu offers the four fixed times", snoozeMenu.menuItems.length === 4],
+		["inbox desktop 1440: two columns, list 360px wide", desk1440.listWidth === 360 && desk1440.detailVisible && desk1440.overflow <= 0],
+		["inbox desktop 1024: two columns still", desk1024.listWidth === 360 && desk1024.detailVisible && desk1024.overflow <= 0],
+		["inbox unreachable: banner, cloud-off state, dimmed counts", unreach.banners.some(b => /non è raggiungibile/.test(b)) && /non risponde su K29/.test(unreach.empty ?? "") && unreach.tabCounts.every(t => t === "–")],
+		["inbox unauthorized: the refused token is explained", unauth.banners.some(b => /rifiutato il token/.test(b))],
+		["the main app shows the reply count on the inbox button", badge.visible && badge.text === "6"],
+	];
+	let inboxFailed = 0;
+	for (const [name, ok] of inboxChecks) {
+		console.log(`${ok ? "PASS" : "FAIL"}  ${name}`);
+		if (!ok) inboxFailed++;
+	}
+	const typeComposer = (text) =>
+		c.evaluate(`(() => {
+      const t = document.querySelector(".composer textarea");
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+      set.call(t, ${JSON.stringify(text)});
+      t.dispatchEvent(new Event("input", { bubbles: true }));
+      return t.value;
+    })()`);
+	// ---- assistant (M2): the phone sheet with a draft, the desktop column, and a provider error
+	const assistantOpen = async () => {
+		await c.evaluate(`document.querySelector('button[aria-label="Assistente"]').click(); 1`);
+		await wait(500);
+	};
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	await typeComposer("Testo già presente da preservare");
+	await assistantOpen();
+	await clickText("button", "/^Proponi risposta$/");
+	await wait(1800);
+	const sheet = await c.evaluate(FACTS);
+	const sheetInfo = await c.evaluate(`(() => {
+    const d = document.querySelector('[role=dialog][aria-label=Assistente]');
+    const draft = document.querySelector('section.draft');
+    return {
+      dialog: !!d && !!(d.offsetWidth || d.offsetHeight),
+      draftText: draft ? draft.querySelector('.draft-text').textContent : null,
+      draftHead: draft ? draft.querySelector('.draft-head').textContent.trim() : null,
+      choice: !!d && [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Sostituire'),
+      composerPreserved: document.querySelector(".composer textarea")?.value === "Testo già presente da preservare",
+      scope: (document.querySelector('.sheet .scope') || {}).textContent ?? null,
+    };
+  })()`);
+	await c.shot("inbox-12-assistant-sheet");
+
+	desktop(1440, 900);
+	await inboxPage(chatId("!wc-reply:wc.test"), 2000);
+	await assistantOpen();
+	await clickText("button", "/^Cosa mi chiede\\?$/");
+	await wait(1800);
+	const columns = await c.evaluate(`(() => {
+    const a = document.querySelector("aside.column");
+    const d = document.querySelector(".detail-col");
+    return {
+      column: !!a && a.getBoundingClientRect().width > 300,
+      chatStillThere: !!d && d.getBoundingClientRect().width > 300,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      answer: [...document.querySelectorAll("aside.column .bubble.them")].length,
+    };
+  })()`);
+	await c.shot("inbox-13-assistant-desktop-1440");
+	phone();
+
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	await assistantOpen();
+	fakeLlm.respondOnce({ status: 500, body: "{}" });
+	await clickText("button", "/^Riassumi$/");
+	await wait(1500);
+	const errorInfo = await c.evaluate(`(() => ({ alert: [...document.querySelectorAll(".sheet .error")].map(e => e.textContent.trim()), chatStillReadable: document.querySelectorAll("article.bubble").length > 0 }))()`);
+	await c.shot("inbox-14-assistant-error");
+
+	const llmBody = fakeLlm.requests.at(-1)?.body ?? {};
+	const assistantChecks = [
+		["assistant sheet: existing composer gets explicit replace/append choice", sheetInfo.dialog && /Bozza · italiano/.test(sheetInfo.draftHead ?? "") && sheetInfo.draftText?.includes("Ciao, sì") && sheetInfo.choice && sheetInfo.composerPreserved],
+		["assistant sheet: draft stays separate until owner resolves existing composer", sheetInfo.choice && sheetInfo.composerPreserved],
+		["assistant sheet: discloses how many messages it sees", /(?:Conosce|Ha letto) gli ultimi \d+ messaggi/.test(sheetInfo.scope ?? "")],
+		["assistant sheet: fits the phone viewport without overflow", sheet.overflow <= 0],
+		["assistant desktop 1440: chat and assistant side by side", columns.column && columns.chatStillThere && columns.overflow <= 0 && columns.answer >= 1],
+		["assistant error: the reason is shown and the chat stays readable", errorInfo.alert.some(t => /non valido/.test(t)) && errorInfo.chatStillReadable],
+		["assistant: the provider got store:false, no tools, the schema", llmBody.store === false && !("tools" in llmBody) && llmBody.text?.format?.type === "json_schema"],
+	];
+	for (const [name, ok] of assistantChecks) {
+		console.log(`${ok ? "PASS" : "FAIL"}  ${name}`);
+		if (!ok) inboxFailed++;
+	}
+
+	// Long informational replies must scroll behind a separate footer, never paint underneath it.
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	await assistantOpen();
+	fakeLlm.respondWithAnswer({ reply: Array.from({ length: 35 }, (_, i) => `${i + 1}. Nel gruppo si è parlato di organizzare l'incontro: alcuni preferiscono sabato, altri devono confermare. Questa è una sintesi del solo contesto disponibile.`).join("\n\n"), draft_text: "", draft_language: "" });
+	await c.evaluate(`(() => { const input = document.querySelector('.sheet form input, .sheet form textarea'); const set = Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set; set.call(input, 'Di cosa hanno parlato ultimamente nel gruppo?'); input.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+	await clickText("button", "/^Chiedi$/");
+	await wait(1800);
+	const longFacts = await c.evaluate(`(() => { const panel = document.querySelector('.sheet'); const content = panel.querySelector('.content'); const form = panel.querySelector('form'); const cr = content.getBoundingClientRect(); const fr = form.getBoundingClientRect(); const before = content.scrollTop; content.scrollTop = 0; return { noDraft: !panel.querySelector('section.draft'), scrollable: content.scrollHeight > content.clientHeight + 500, separate: cr.bottom <= fr.top + 1, formVisible: fr.bottom <= innerHeight + 1 && fr.top >= 0, noOverflow: document.documentElement.scrollWidth <= innerWidth, lastAnswer: panel.querySelector('.bubble.them')?.textContent.includes('35.') }; })()`);
+	await c.shot("inbox-28-assistant-long-answer-mobile");
+	console.log(`${Object.values(longFacts).every(Boolean) ? 'PASS' : 'FAIL'}  assistant long informational answer: scrollable, footer separate, no draft ${JSON.stringify(longFacts)}`);
+	if (!Object.values(longFacts).every(Boolean)) inboxFailed++;
+	// A short visual viewport approximates the area left above an Android keyboard.
+	await c.send("Emulation.setDeviceMetricsOverride", { ...DEVICE, height: 520, screenHeight: 520 });
+	await wait(400);
+	const shortFacts = await c.evaluate(`(() => { const p = document.querySelector('.sheet'); const f = p.querySelector('form').getBoundingClientRect(); const b = p.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight + 1 && f.bottom <= innerHeight + 1 && f.height >= 40; })()`);
+	await c.shot("inbox-29-assistant-short-viewport");
+	console.log(`${shortFacts ? 'PASS' : 'FAIL'}  assistant short viewport keeps question field visible`);
+	if (!shortFacts) inboxFailed++;
+	phone();
+
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	await assistantOpen();
+	fakeLlm.respondWithAnswer({ reply: "Ecco il messaggio in inglese.", draft_text: "Hi, Thursday evening works for me.", draft_language: "en" });
+	await c.evaluate(`(() => { const input = document.querySelector('.sheet form input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'Scrivigli un messaggio in inglese per confermare giovedì sera'); input.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+	await clickText("button", "/^Chiedi$/");
+	await wait(1800);
+	const automaticDraft = await c.evaluate(`(() => ({ text: document.querySelector('.composer textarea')?.value, closed: !document.querySelector('.sheet[aria-label="Assistente"]'), focused: document.activeElement === document.querySelector('.composer textarea') }))()`);
+	await c.shot("inbox-31-natural-draft-composer");
+	const draftHandoff = automaticDraft.text === "Hi, Thursday evening works for me." && automaticDraft.closed && automaticDraft.focused;
+	console.log(`${draftHandoff ? 'PASS' : 'FAIL'}  natural-language draft fills and focuses composer ${JSON.stringify(automaticDraft)}`);
+	if (!draftHandoff) inboxFailed++;
+
+	// ---- controlled send (M3): composer, review sheet, outcome, desktop modal
+	const REVIEW_FACTS = `(() => {
+    const d = document.querySelector('[role=dialog][aria-label="Rivedi e invia"], [role=dialog][aria-label="Esito invio"]');
+    if (!d) return { dialog: false };
+    const label = (dt) => [...d.querySelectorAll(".field")].find(f => f.querySelector("dt")?.textContent.trim() === dt)?.querySelector("dd")?.textContent.replace(/\\s+/g, " ").trim() ?? null;
+    return {
+      dialog: !!(d.offsetWidth || d.offsetHeight),
+      da: label("Da"),
+      a: label("A"),
+      quote: label("In risposta a"),
+      exact: d.querySelector(".exact")?.textContent ?? null,
+      count: d.querySelector(".count")?.textContent.trim() ?? null,
+      buttons: [...d.querySelectorAll("button")].map(b => b.textContent.replace(/\\s+/g, " ").trim()),
+      note: [...d.querySelectorAll(".note")].map(n => n.textContent.replace(/\\s+/g, " ").trim()),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      modalWidth: Math.round(d.getBoundingClientRect().width),
+    };
+  })()`;
+
+	await inboxPage(chatId("!wa-ana:wa.test"));
+	await typeComposer("Ci vediamo giovedì alle 18, va bene?");
+	await wait(500);
+	const composerShot = await c.evaluate(`(() => ({
+    counter: document.querySelector(".counter")?.textContent.trim() ?? null,
+    reviewEnabled: !document.querySelector(".composer .btn.review")?.disabled,
+  }))()`);
+	await c.shot("inbox-15-composer");
+
+	await clickText("button", "/^Rivedi$/");
+	await wait(1500);
+	const reviewPhone = await c.evaluate(REVIEW_FACTS);
+	await c.shot("inbox-16-review");
+
+	const sendsBefore = fakeBeeper.sends.length;
+	await clickText("button", "/^Invia a/");
+	await wait(700);
+	const sendingInfo = await c.evaluate(REVIEW_FACTS);
+	await c.shot("inbox-17-sent-or-uncertain");
+	await wait(6000);
+	const sentInfo = await c.evaluate(REVIEW_FACTS);
+	const threadState = await c.evaluate(`(() => ({
+    outboxBubbles: document.querySelectorAll("article.bubble.outbox").length,
+    composerEmpty: document.querySelector(".composer textarea")?.value === "",
+  }))()`);
+
+	// desktop: the same sheet as a centered modal at 1440
+	desktop(1440, 900);
+	await inboxPage(chatId("!tg-bob:tg.test"), 2000);
+	await typeComposer("Ti mando il riepilogo domani mattina.");
+	await wait(500);
+	await clickText("button", "/^Rivedi$/");
+	await wait(1500);
+	const reviewDesk = await c.evaluate(REVIEW_FACTS);
+	await c.shot("inbox-18-desktop-review");
+	phone();
+
+	const sendChecks = [
+		["send: the composer counts characters against the network limit", /36 \/ limite 65\.536/.test(composerShot.counter ?? "") && composerShot.reviewEnabled],
+		["send: the sheet shows sender, recipient, exact text and the single-shot note",
+			reviewPhone.dialog && /WhatsApp/.test(reviewPhone.da ?? "") && /Ana Test/.test(reviewPhone.a ?? "") &&
+			reviewPhone.exact === "Ci vediamo giovedì alle 18, va bene?" && /Parte una sola volta/.test(reviewPhone.note[0] ?? "")],
+		["send: optional review keeps its explicit recipient confirmation", reviewPhone.buttons.some(b => /^Invia a /.test(b)) && reviewPhone.buttons.includes("Modifica")],
+		["send: phone sheet fits the viewport", reviewPhone.overflow <= 0],
+		["send: confirming went through in invio… then inviato, one POST to Beeper",
+			/In invio|Inviato/.test(sendingInfo.note.join(" ") + sentInfo.note.join(" ")) && fakeBeeper.sends.length === sendsBefore + 1 &&
+			/Inviato/.test(sentInfo.note.join(" "))],
+		["send: the composer is handed to the intent after confirm", threadState.composerEmpty],
+		["send: desktop modal is centered and complete", reviewDesk.dialog && reviewDesk.modalWidth > 400 && reviewDesk.modalWidth < 700 && reviewDesk.exact === "Ti mando il riepilogo domani mattina." && reviewDesk.overflow <= 0],
+	];
+	for (const [name, ok] of sendChecks) {
+		console.log(`${ok ? "PASS" : "FAIL"}  ${name}`);
+		if (!ok) inboxFailed++;
+	}
+
+	await inboxPage(chatId("!tg-bob:tg.test"));
+	await typeComposer("Direct keyboard fixture");
+	const directSendsBefore = fakeBeeper.sends.length;
+	await c.evaluate(`(() => { const t = document.querySelector('.composer textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, isComposing: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, repeat: true })); return 1; })()`);
+	await wait(150);
+	const guardedEnter = fakeBeeper.sends.length === directSendsBefore;
+	await c.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8, text: "\r", unmodifiedText: "\r" });
+	await c.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
+	await wait(150);
+	const shiftValue = await c.evaluate(`document.querySelector('.composer textarea').value`);
+	const shiftEnter = shiftValue.endsWith('\n');
+	await typeComposer("Direct keyboard fixture");
+	await c.evaluate(`document.querySelector('.composer textarea').focus(); 1`);
+	await c.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+	await c.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+	await wait(1800);
+	await c.shot("inbox-32-direct-enter-send");
+	const directEnter = guardedEnter && shiftEnter && fakeBeeper.sends.length === directSendsBefore + 1;
+	console.log(`${directEnter ? 'PASS' : 'FAIL'}  Enter sends once, Shift+Enter inserts newline, IME/repeat do not send ${JSON.stringify({ guardedEnter, shiftEnter, shiftValue, sends: fakeBeeper.sends.length - directSendsBefore })}`);
+	if (!directEnter) inboxFailed++;
+
+	// ---- M4: only explicit evaluation may read chat content; privacy and notifications fit.
+	await inboxPage(chatId("!wc-reply:wc.test"));
+	await assistantOpen();
+	const callsBeforeImportance = fakeLlm.requests.length;
+	fakeLlm.respondWithAnswer({ importanza: "alta", fiducia: "alta", motivo: "Chiede conferma entro venerdì." });
+	await clickText("button", "/^Perché è importante$/");
+	await wait(900);
+	const importancePhone = await c.evaluate(`(() => ({
+		text: document.querySelector('.sheet .evaluation')?.textContent ?? '',
+		overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+	}))()`);
+	await c.shot("inbox-19-importance-mobile");
+	await c.evaluate(`document.querySelector('.sheet .model-controls').open = true; 1`);
+	await wait(150);
+	const selectionFacts = await c.evaluate(`(() => { const p = document.querySelector('.sheet'); const engine = p.querySelector('select[aria-label="Motore assistente"]'); const provider = p.querySelector('select[aria-label="Provider"]'); const model = p.querySelector('select[aria-label="Modello"]'); return { engines: engine ? [...engine.options].map(o => o.value) : [], selected: engine?.value, provider: provider?.value, model: model?.value, identity: p.querySelector('.identity')?.textContent ?? '', overflow: document.documentElement.scrollWidth > innerWidth }; })()`);
+	const selectorsOk = ['flash', 'pi', 'hermes'].every(id => selectionFacts.engines.includes(id)) && selectionFacts.selected === 'flash' && !!selectionFacts.provider && !!selectionFacts.model && !selectionFacts.overflow;
+	console.log(`${selectorsOk ? 'PASS' : 'FAIL'}  assistant engine/provider/model controls ${JSON.stringify(selectionFacts)}`);
+	if (!selectorsOk) inboxFailed++;
+	await c.shot("inbox-20-model-privacy-mobile");
+	await c.shot("inbox-33-engine-settings-mobile");
+	await c.evaluate(`document.querySelector('.sheet .model-controls input').click(); 1`);
+	await wait(500);
+	const privacyPhone = await c.evaluate(`(() => ({ disabled: !document.querySelector('.sheet') && !!document.querySelector('button[aria-label="Assistente"]:disabled'), notice: document.querySelector('.pane .model-controls')?.textContent.includes('Modello escluso') }))()`);
+	await c.evaluate(`document.querySelector('.pane .model-controls').open = true; 1`);
+	await c.shot("inbox-21-excluded-mobile");
+	await c.evaluate(`document.querySelector('.pane .model-controls input').click(); 1`);
+	await wait(400);
+	await inboxPage('/inbox/');
+	await c.evaluate(`document.querySelector('details.notifications').open = true; 1`);
+	await wait(300);
+	await c.shot("inbox-22-notifications-mobile");
+	const pushDisclosure = await c.evaluate(`document.querySelector('details.notifications').textContent.includes('schermata di blocco')`);
+	for (const width of [1440, 1024]) {
+		desktop(width, 900);
+		await inboxPage(chatId("!wc-reply:wc.test"), 1000);
+		await assistantOpen();
+		fakeLlm.respondWithAnswer({ importanza: "alta", fiducia: "alta", motivo: "Chiede conferma entro venerdì." });
+		await clickText("button", "/^Perché è importante$/");
+		await wait(500);
+		await c.evaluate(`document.querySelector('details.notifications').open = true; document.querySelector('.model-controls').open = true; 1`);
+		await c.shot(`inbox-23-m4-desktop-${width}`);
+		const fits = await c.evaluate(`(() => { const r = document.querySelector('.column, .sheet').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()`);
+		console.log(`${fits ? 'PASS' : 'FAIL'}  M4 desktop ${width}: assistant fully inside viewport`);
+		if (!fits) inboxFailed++;
+	}
+	const m4Checks = [
+		["M4: explicit importance request and bounded reason rendered", fakeLlm.requests.length > callsBeforeImportance && /Importanza alta/.test(importancePhone.text) && /venerdì/.test(importancePhone.text)],
+		["M4: importance mobile no overflow", importancePhone.overflow <= 0],
+		["M4: chat privacy disables every model action", privacyPhone.disabled && privacyPhone.notice],
+		["M4: push lockscreen disclosure", pushDisclosure],
+	];
+	for (const [name, ok] of m4Checks) { console.log(`${ok ? "PASS" : "FAIL"}  ${name}`); if (!ok) inboxFailed++; }
+	// Pairing uses a disposable ticket and a brand-new browser cookie jar. Never
+	// capture real credentials; this server's token and tickets are fixtures only.
+	phone();
+	await c.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/pair` });
+	await wait(500);
+	await clickText("button", "/^Genera QR$/");
+	await wait(400);
+	const pairLink = await c.evaluate(`document.querySelector('#pair-link').href`);
+	await c.shot("inbox-24-pair-qr-mobile");
+	const pairFits = await c.evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('#qr').naturalWidth > 0`);
+	desktop(1440, 900);
+	await c.shot("inbox-25-pair-qr-desktop");
+	await c.send("Network.clearBrowserCookies");
+	await c.send("Page.navigate", { url: "about:blank" });
+	await wait(150);
+	phone();
+	await c.send("Page.navigate", { url: pairLink });
+	await wait(400);
+	const fragmentScrubbed = await c.evaluate(`location.pathname === '/pair' && location.hash === '' && !document.querySelector('#action').hidden`);
+	await c.shot("inbox-26-pair-confirm-mobile");
+	await clickText("button", "/^Collega questo dispositivo$/");
+	await wait(1800);
+	const pairAuthed = await c.evaluate(`location.pathname === '/inbox/' && !!document.querySelector('[aria-label="Inbox"]')`);
+	await c.shot("inbox-27-pair-complete-mobile");
+	for (const [name, ok] of [["Pair QR fits and image loads", pairFits], ["Pair fragment scrubbed before confirmation", fragmentScrubbed], ["Pair new browser cookie opens inbox", pairAuthed]]) {
+		console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); if (!ok) inboxFailed++;
+	}
+	const manifest = await c.send("Page.getAppManifest");
+	const installability = await c.send("Page.getInstallabilityErrors");
+	const pwaOk = manifest.errors?.length === 0 && JSON.parse(manifest.data || "{}").start_url === "/inbox/" && installability.installabilityErrors?.length === 0;
+	console.log(`${pwaOk ? 'PASS' : 'FAIL'}  PWA manifest and Chrome installability ${JSON.stringify(installability.installabilityErrors ?? [])}`);
+	if (!pwaOk) inboxFailed++;
+	await clickText("button", "/^Installa app$/");
+	await wait(200);
+	await c.shot("inbox-30-install-app-help");
+	if (INBOX_ONLY) {
+		console.log(`Inbox screenshot checks: ${inboxFailed ? 'FAIL' : 'PASS'}`);
+		if (!KEEP) await cleanup();
+		process.exit(inboxFailed ? 1 : 0);
+	}
+
+	// back to the terminal app, from the same place the rest of the harness expects
+	phone();
+	await c.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?token=${token}&debug=1` });
+	await wait(4000);
+
 
 	// window tabs: switch to the wide git-log window
 	const windows = await c.evaluate(`[...document.querySelectorAll("#tabs .tab")].map(b => b.textContent)`);
@@ -488,7 +948,8 @@ async function main() {
 
 	// The same tap in the raw view, where there is no DOM text under the finger at all.
 	// A bare filename also proves the round trip through the pane's own cwd.
-	sh("tmux", ["-L", SOCKET, "send-keys", "-t", "phone:notes", `cd ${STATE_DIR}; clear; echo peek-me.png`, "Enter"]);
+	// the raw view shows the active window, which the swipes above leave on grand-endeavors
+	sh("tmux", ["-L", SOCKET, "send-keys", "-t", "phone:grand-endeavors", `cd ${STATE_DIR}; clear; echo peek-me.png`, "Enter"]);
 	await setView("raw");
 	await wait(2500);
 	// find the cell the filename occupies on the grid, then convert that back to pixels
@@ -867,7 +1328,7 @@ async function main() {
 	}
 	if (!KEEP) await cleanup();
 	else log(`kept: http://127.0.0.1:${PORT}/?token=${token} , cdp ${CDP_PORT}`);
-	process.exit(failed === 0 ? 0 : 1);
+	process.exit(failed + inboxFailed === 0 ? 0 : 1);
 }
 
 main().catch(async (e) => {

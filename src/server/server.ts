@@ -1,13 +1,23 @@
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import QRCode from "qrcode";
+import { PairingTickets, pairingPage } from "./pairing.js";
 import { COOKIE_NAME, isAuthed, isSecureRequest, originAllowed, requestToken, tokenEquals } from "./auth.js";
 import type { Config } from "./config.js";
 import { buildVocabulary, dictationInstructions } from "./dictation.js";
 import { readPeek } from "./files.js";
 import { FleetMonitor, validateFleetRequest } from "./fleet.js";
 import { HerdrError, herdrRun } from "./herdr.js";
+import { handleInboxApi, isInboxPath, serveInboxSocket, serveInboxStatic } from "./inbox/http.js";
+import { Assistant } from "./inbox/assistant.js";
+import { AssistantEngines } from "./inbox/assistant-engines.js";
+import { InboxService } from "./inbox/service.js";
+import { ImportanceBridge } from "./inbox/importance.js";
+import { InboxNotifications } from "./inbox/notifications.js";
+import { serveInboxPwaAsset } from "./inbox/pwa.js";
 import { type ChatItem, MetaAgent } from "./meta.js";
 import { scrollBottomKey } from "./pi-keybindings.js";
 import { PromptLog } from "./prompts.js";
@@ -49,6 +59,10 @@ export interface SuperServer {
 	resumeMeta(): void;
 	/** the cached view of the herdr fleet; undefined when herdr is disabled */
 	fleet: FleetMonitor | undefined;
+	/** the unified inbox; undefined with --no-inbox. Started by the caller once the port is bound */
+	inbox: InboxService | undefined;
+	/** OS-owner launcher only; never promotes token authority to a passkey session. */
+	pairingUrl(origin: string): string | undefined;
 	close(): Promise<void>;
 }
 
@@ -56,6 +70,14 @@ export function createServer(cfg: Config, token: string): SuperServer {
 	const tmux = new Tmux(cfg.socketArgs);
 	const live = new Set<TermConnection>();
 	const passkeys = new PasskeyStore(cfg.stateDir);
+	const pairing = new PairingTickets();
+	function pairingUrl(origin: string): string | undefined {
+		if (passkeyRequired() && !cfg.allowToken) return undefined;
+		const u = new URL(origin);
+		if (u.username || u.password || u.pathname !== "/" || u.search || u.hash ||
+			(u.protocol !== "https:" && !(u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)))) return undefined;
+		return `${u.origin}/pair#pair=${pairing.issue().ticket}`;
+	}
 
 	/**
 	 * Reachability (Tailscale, LAN, tunnel) is not authorization. Once a passkey is
@@ -117,6 +139,27 @@ export function createServer(cfg: Config, token: string): SuperServer {
 			?.trim();
 		return fwd || req.socket.remoteAddress || "?";
 	};
+	const assistant = cfg.inbox
+		? new AssistantEngines(new Assistant({ url: cfg.llmUrl, model: cfg.llmModel, keyFile: cfg.llmKeyFile, log }), { stateDir: cfg.stateDir, log, runtime: cfg.inboxAssistantRuntime })
+		: undefined;
+	const importance = cfg.inbox ? new ImportanceBridge({ url: cfg.llmUrl, model: cfg.llmModel, keyFile: cfg.llmKeyFile, log }) : undefined;
+	const pushTokenOwner = `token:${createHash("sha256").update(token).digest("hex")}`;
+	const notifications = cfg.inbox ? new InboxNotifications({ stateDir: cfg.stateDir,
+		ownerAlive: (owner) => owner.startsWith("session:") ? passkeys.sessionAlive(owner.slice(8)) :
+			owner === pushTokenOwner && (!passkeyRequired() || cfg.allowToken),
+	}) : undefined;
+	const inbox = cfg.inbox
+		? new InboxService({
+				baseUrl: cfg.beeperUrl,
+				tokenFile: cfg.beeperTokenFile,
+				stateDir: cfg.stateDir,
+				log,
+				assistantConfigured: () => assistant?.configured() === true,
+				outbox: cfg.inboxOutbox,
+				importance,
+				notifications,
+			})
+		: undefined;
 	const metaClients = new Set<WebSocket>();
 	const inactiveMetaClients = new Set<WebSocket>();
 	/** Last foreground/interacting browser; meta UI commands must never move every client. */
@@ -293,13 +336,40 @@ export function createServer(cfg: Config, token: string): SuperServer {
 			return;
 		}
 
+		if (serveInboxPwaAsset(req, res, cfg.inboxDir, SECURITY_HEADERS)) return;
+
 		const auth = authenticate(req, url);
+		if (auth.ok && url.searchParams.has("token")) {
+			const clean = new URL(url);
+			clean.searchParams.delete("token");
+			res.writeHead(302, { "cache-control": "no-store", "referrer-policy": "no-referrer",
+				"set-cookie": `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly;${isSecureRequest(req) ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=31536000`,
+				location: `${clean.pathname}${clean.search}` }).end();
+			return;
+		}
+		if (url.pathname === "/pair" && req.method === "GET") {
+			res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+				"referrer-policy": "no-referrer", "x-frame-options": "DENY", "x-content-type-options": "nosniff",
+				"content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" });
+			res.end(pairingPage(auth.ok, cfg.pairOrigin));
+			return;
+		}
 		if (!auth.ok) {
 			// A login page has to be reachable by someone who cannot log in yet: when passkeys
 			// are the gate, serve the (secret-free) app bundle so it can run the ceremony.
 			// Every API and WebSocket route stays shut.
+			// The inbox is behind the same login: send the browser to the app's unlock screen
+			// rather than serving a page that would only fail its API calls.
+			if (passkeyRequired() && isInboxPath(url.pathname)) {
+				res.writeHead(302, { location: "/" }).end();
+				return;
+			}
 			if (passkeyRequired() && !url.pathname.startsWith("/api/")) {
 				serveStatic(res, url.pathname);
+				return;
+			}
+			if (req.method === "GET" && ["/", "/inbox", "/inbox/"].includes(url.pathname)) {
+				res.writeHead(302, { location: "/pair", "cache-control": "no-store" }).end();
 				return;
 			}
 			res.writeHead(401, { "content-type": "text/plain; charset=utf-8" });
@@ -310,25 +380,13 @@ export function createServer(cfg: Config, token: string): SuperServer {
 			);
 			return;
 		}
-		// First visit with ?token= — pin it into an HttpOnly cookie and drop it from the URL.
-		// SameSite=Lax, not Strict: navigations initiated from another app (QR scanner, chat
-		// link) are cross-site in Chrome, and Strict would withhold the cookie on the very
-		// redirect we are about to issue, 401-ing the first visit. Lax still keeps the cookie
-		// off cross-site POSTs and WebSocket handshakes, which the Origin check covers anyway.
-		if (url.searchParams.has("token") && !req.headers.cookie?.includes(`${COOKIE_NAME}=`)) {
-			const clean = new URL(url);
-			clean.searchParams.delete("token");
-			const secure = isSecureRequest(req) ? " Secure;" : "";
-			res.writeHead(302, {
-				"set-cookie": `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly;${secure} SameSite=Lax; Path=/; Max-Age=31536000`,
-				location: `${clean.pathname}${clean.search}`,
-			});
-			res.end();
-			return;
-		}
 
 		if (url.pathname.startsWith("/api/")) {
 			await handleApi(req, res, url);
+			return;
+		}
+		if (isInboxPath(url.pathname)) {
+			serveInboxStatic(res, url.pathname, cfg.inboxDir, SECURITY_HEADERS);
 			return;
 		}
 		serveStatic(res, url.pathname);
@@ -348,6 +406,32 @@ export function createServer(cfg: Config, token: string): SuperServer {
 		const body = async () => JSON.parse((await readBody(req, 256 * 1024)).toString("utf8") || "{}");
 		const session = passkeys.sessionFor(req);
 		const tokenOk = isAuthed(req, url, token);
+		if (route === "POST /api/auth/pair/issue" || route === "POST /api/auth/pair/redeem") {
+			res.setHeader("cache-control", "no-store");
+			res.setHeader("referrer-policy", "no-referrer");
+			if (!rateLimit(req.socket.remoteAddress ?? "?", 15) || !originAllowed(req, undefined) ||
+				req.headers["sec-fetch-site"] === "cross-site") return sendJson(res, 403, { error: "pair_forbidden" });
+			// A local launch is not a biometric assertion. Recheck at redemption so an
+			// intervening first enrolment also kills outstanding token-grade tickets.
+			if (passkeyRequired() && !cfg.allowToken) return sendJson(res, 403, { error: "passkey_required" });
+			if (!secure && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return sendJson(res, 403, { error: "pair_https_required" });
+			if (route.endsWith("/issue")) {
+				if (!authenticate(req, url).ok) return sendJson(res, 401, { error: "unauthorized" });
+				const input = JSON.parse((await readBody(req, 2048)).toString("utf8") || "{}");
+				const requestOrigin = `${secure ? "https" : "http"}://${req.headers.host}`;
+				const expected = cfg.pairOrigin ?? requestOrigin;
+				if (input.origin !== requestOrigin) return sendJson(res, 400, { error: "pair_origin_invalid" });
+				const link = pairingUrl(expected);
+				if (!link) return sendJson(res, 400, { error: "pair_origin_invalid" });
+				const svg = await QRCode.toString(link, { type: "svg", errorCorrectionLevel: "M", margin: 2 });
+				return sendJson(res, 200, { url: link, svg, expiresAt: Date.now() + 120_000 });
+			}
+			const input = JSON.parse((await readBody(req, 2048)).toString("utf8") || "{}");
+			if (passkeyRequired() && !cfg.allowToken) return sendJson(res, 403, { error: "passkey_required" });
+			if (typeof input.ticket !== "string" || !pairing.redeem(input.ticket)) return sendJson(res, 403, { error: "pair_invalid" });
+			res.setHeader("set-cookie", `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly;${secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=31536000`);
+			return sendJson(res, 200, { ok: true });
+		}
 		// In `auto` (the default) this still allows the first, bootstrap enrolment, because
 		// with no passkey on file no passkey is required yet. In `passkey` mode it does not:
 		// that mode is documented as locking you out, and a token that could enrol would
@@ -715,6 +799,15 @@ export function createServer(cfg: Config, token: string): SuperServer {
 				return;
 			}
 			default:
+				if (inbox && url.pathname.startsWith("/api/inbox/")) {
+					if (req.method !== "GET" && !originAllowed(req, cfg.allowedOrigins)) {
+						sendJson(res, 403, { error: "bad origin" });
+						return;
+					}
+					await handleInboxApi(req, res, url, { inbox, assistant, notifications, notificationOwner: passkeys.sessionFor(req) ? `session:${passkeys.sessionFor(req)!.id}` : pushTokenOwner,
+						outbox: inbox.outbox, json: sendJson, securityHeaders: SECURITY_HEADERS });
+					return;
+				}
 				sendJson(res, 404, { error: "not found" });
 		}
 	}
@@ -805,6 +898,18 @@ export function createServer(cfg: Config, token: string): SuperServer {
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				if (who) socketAuth.set(ws, who);
 				onMetaConnection(ws, clientIp(req));
+			});
+			return;
+		}
+		if (url.pathname === "/ws/inbox") {
+			if (!inbox) {
+				socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+				socket.destroy();
+				return;
+			}
+			wss.handleUpgrade(req, socket, head, (ws) => {
+				if (who) socketAuth.set(ws, who);
+				serveInboxSocket(ws, inbox, inbox.outbox);
 			});
 			return;
 		}
@@ -1091,9 +1196,13 @@ export function createServer(cfg: Config, token: string): SuperServer {
 
 	return {
 		http,
+		pairingUrl,
 		resumeMeta,
 		fleet,
+		inbox,
 		async close() {
+			inbox?.stop();
+			await notifications?.close();
 			fleet?.stop();
 			clearInterval(revalidate);
 			socketAuth.clear();
