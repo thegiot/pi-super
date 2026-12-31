@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { notifications } from "$lib/notifications.svelte";
+	import { notifications } from "#lib/notifications.svelte.ts";
 
 	onMount(() => { void notifications.inspect(); });
 </script>

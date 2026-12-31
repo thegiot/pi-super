@@ -93,8 +93,8 @@ npm install -g pi-super              # needs a C++ toolchain for node-pty's nati
 pi-super                             # prints an URL with the access token
 ```
 
-From source instead: `git clone https://github.com/pasky/pi-super`, `npm install`,
-`npm run build`, `node dist/server/index.js`.
+From source instead (Node >= 22.17 and [Bun](https://bun.sh) 1.5): clone this repository,
+`bun install`, `bun run build`, `node dist/server/index.js`.
 
 Open the printed URL on your phone (same LAN / over an ssh tunnel / behind a TLS proxy).
 The `?token=…` is exchanged once for an HttpOnly cookie, so subsequent loads are clean;
@@ -217,20 +217,21 @@ The call is meant to behave like a phone call, within what a browser allows:
 
 ## Development
 
-The voice call is testable without a human: `npm run test:voice` speaks a synthesized
+The voice call is testable without a human: `bun run test:voice` speaks a synthesized
 question into headless Chrome's fake microphone, drives the call over CDP, and checks the
 whole loop down to the recorded audio reply (`/tmp/pi-super-voice-out.webm`). It needs
 `google-chrome`, `sox`, and piper (`uv tool install piper-tts` plus a voice model in
 `/tmp/piper-voices/`).
 
 ```bash
-npm run build          # tsc (server) + vite (client)
-npm run typecheck
+bun run build          # install, tsc (server), vite (client), SvelteKit (inbox)
+bun run typecheck
+bun run test           # unit tests; `bun test` is a different runner, do not use it
 node tests/smoke.mjs http://127.0.0.1:8799 "$(cat ~/.pi/super/token)"   # e2e against live tmux
-npm run test:voice     # unattended voice call: fake mic + headless Chrome + recorded reply
-npm run test:mobile    # Pixel-metrics screenshots + layout checks -> /tmp/pi-super-shots/
-npm run test:passkey   # full WebAuthn flow via Chrome's virtual authenticator
-npm run build:android  # the Android wrapper's debug APK (needs an Android SDK)
+bun run test:voice     # unattended voice call: fake mic + headless Chrome + recorded reply
+bun run test:mobile    # Pixel-metrics screenshots + layout checks -> /tmp/pi-super-shots/
+bun run test:passkey   # full WebAuthn flow via Chrome's virtual authenticator
+bun run build:android  # the Android wrapper's debug APK (needs an Android SDK)
 node tests/android-call.mjs   # the wrapper on a headless emulator: telecom + fgs checks
 ```
 
@@ -244,4 +245,4 @@ journalctl --user -u pi-super -f     # logs
 ```
 
 The unit starts the server through a login shell so `node` (nvm) and `pi` resolve from
-your normal profile. Deploys are `npm run build && systemctl --user restart pi-super`.
+your normal profile. Deploys are `bun run build && systemctl --user restart pi-super`.

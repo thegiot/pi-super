@@ -1,9 +1,9 @@
 <script lang="ts">
 	import AssistantSettings from "./AssistantSettings.svelte";
 	import { onDestroy } from "svelte";
-	import { api, ApiError, type ChatSummary } from "$lib/api";
-	import { inbox } from "$lib/inbox.svelte";
-	import { assistant } from "$lib/assistant.svelte";
+	import { api, ApiError, type ChatSummary } from "#lib/api.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { assistant } from "#lib/assistant.svelte.ts";
 
 	let { chat, importance = true }: { chat: ChatSummary; importance?: boolean } = $props();
 	let busy = $state(false);

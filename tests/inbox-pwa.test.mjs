@@ -41,7 +41,7 @@ async function boot(name, mode) {
 
 before(async () => {
 	// Use the real build when present, but keep HTTP security coverage runnable with
-	// `npm test` (which builds the server only) on a fresh checkout too.
+	// `bun run test` (which builds the server only) on a fresh checkout too.
 	const build = new URL("../dist/inbox/", import.meta.url);
 	cpSync(existsSync(new URL("index.html", build)) ? build : STATIC, join(root, "inbox"), { recursive: true });
 	cpSync(STATIC, join(root, "inbox"), { recursive: true });

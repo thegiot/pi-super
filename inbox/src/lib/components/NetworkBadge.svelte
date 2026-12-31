@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { networkTone } from "$lib/format";
+	import { networkTone } from "#lib/format.ts";
 
 	let { network, warn = false }: { network: string; warn?: boolean } = $props();
 	const tone = $derived(networkTone(network));

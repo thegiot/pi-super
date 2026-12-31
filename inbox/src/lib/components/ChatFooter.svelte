@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { tick } from "svelte";
-	import { api, type ChatSummary } from "$lib/api";
-	import { inbox } from "$lib/inbox.svelte";
-	import { assistant } from "$lib/assistant.svelte";
-	import { composer, sendsOnEnter } from "$lib/composer.svelte";
-	import { outbox, outboxErrorText } from "$lib/outbox.svelte";
-	import { snoozeOptions, snoozeText } from "$lib/format";
+	import { api, type ChatSummary } from "#lib/api.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { assistant } from "#lib/assistant.svelte.ts";
+	import { composer, sendsOnEnter } from "#lib/composer.svelte.ts";
+	import { outbox, outboxErrorText } from "#lib/outbox.svelte.ts";
+	import { snoozeOptions, snoozeText } from "#lib/format.ts";
 	import IconButton from "./IconButton.svelte";
 	import Icon from "./Icon.svelte";
 
@@ -155,7 +155,7 @@
 			<button type="button" class="link" disabled={!canReview} onclick={review}>Rivedi</button>
 			<button type="button" class="btn review" disabled={!canReview} onclick={send}>{outbox.directBusy[chat.id] ? "Invio…" : "Invia"}</button>
 		</div>
-		<p class="counter" class:over={overLimit}>{counter}</p>
+		<p class={["counter", { over: overLimit }]}>{counter}</p>
 	{:else}
 		<p class="counter">In questa chat non puoi scrivere.</p>
 	{/if}

@@ -19,8 +19,9 @@
   "repository": "github:pasky/pi-super",
   "homepage": "https://github.com/pasky/pi-super",
   "bugs": "https://github.com/pasky/pi-super/issues",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.17"
   },
   "files": [
     "dist",
@@ -30,42 +31,53 @@
   "bin": {
     "pi-super": "dist/server/index.js"
   },
+  "workspaces": {
+    "packages": [
+      "inbox"
+    ],
+    "catalog": {
+      "typescript": "7.1.2",
+      "vite": "8.4.6"
+    }
+  },
   "scripts": {
-    "build": "npm run build:server && npm run build:client && npm run build:inbox",
+    "build": "bun install --frozen-lockfile && bun run build:server && bun run build:client && bun run build:inbox",
     "build:server": "tsc -p tsconfig.server.json",
     "build:client": "vite build",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit && npm run typecheck:inbox",
-    "build:inbox": "cd inbox && bun install --frozen-lockfile && bun run build",
-    "typecheck:inbox": "cd inbox && bun run check",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit && bun run typecheck:inbox",
+    "build:inbox": "bun run --cwd inbox build",
+    "typecheck:inbox": "bun run --cwd inbox check",
     "build:android": "cd android && ./gradlew assembleDebug",
-    "test:passkey": "npm run build && node tests/passkey-e2e.mjs",
-    "test:android": "npm run build:android && node tests/android-call.mjs",
-    "test:mobile": "npm run build && node tests/mobile-shots.mjs",
-    "test:voice": "npm run build && node tests/voice-e2e.mjs",
-    "test": "npm run build:server && node --test tests/*.test.mjs",
-    "dev": "npm run build && node dist/server/index.js",
+    "test:passkey": "bun run build && node tests/passkey-e2e.mjs",
+    "test:android": "bun run build:android && node tests/android-call.mjs",
+    "test:mobile": "bun run build && node tests/mobile-shots.mjs",
+    "test:voice": "bun run build && node tests/voice-e2e.mjs",
+    "test": "bun run build:server && node --test tests/*.test.mjs",
+    "dev": "bun run build && node dist/server/index.js",
     "start": "node dist/server/index.js",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "bun run build && bun run test"
   },
   "dependencies": {
-    "@simplewebauthn/browser": "^13.3.0",
-    "@simplewebauthn/server": "^13.3.2",
+    "@simplewebauthn/server": "^14.2.1",
     "html-to-text": "^10.0.1",
-    "node-pty": "^1.0.0",
+    "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "web-push": "^4.0.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
     "@types/html-to-text": "^9.0.4",
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.19.5",
     "@types/qrcode": "^1.5.6",
     "@types/web-push": "^3.6.4",
-    "@types/ws": "^8.5.13",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/addon-web-links": "^0.11.0",
-    "@xterm/xterm": "^5.5.0",
-    "typescript": "^5.7.0",
-    "vite": "^6.0.0"
-  }
+    "@types/ws": "^8.18.2",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  },
+  "trustedDependencies": [
+    "node-pty"
+  ]
 }

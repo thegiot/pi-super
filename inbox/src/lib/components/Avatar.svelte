@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { initials, networkTone } from "$lib/format";
+	import { initials, networkTone } from "#lib/format.ts";
 
 	let { name, network }: { name: string; network: string } = $props();
 	const tone = $derived(networkTone(network));

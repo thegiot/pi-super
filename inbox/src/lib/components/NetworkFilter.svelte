@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { inbox } from "$lib/inbox.svelte";
-	import { networkTone } from "$lib/format";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { networkTone } from "#lib/format.ts";
 	import Icon from "./Icon.svelte";
 
 	const networks = $derived.by(() => {

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { ChatSummary } from "$lib/api";
-	import { api } from "$lib/api";
-	import { inbox } from "$lib/inbox.svelte";
+	import type { ChatSummary } from "#lib/api.ts";
+	import { api } from "#lib/api.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
 	import IconButton from "./IconButton.svelte";
 
 	let { chat }: { chat: ChatSummary } = $props();

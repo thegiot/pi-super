@@ -4,18 +4,17 @@ import { test } from "node:test";
 import compiler from "../inbox/node_modules/svelte/compiler/index.js";
 const { compileModule } = compiler;
 import * as runtime from "../inbox/node_modules/svelte/src/internal/client/index.js";
+import { transformWithOxc } from "vite";
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-function store(api) {
+async function store(api) {
 	const source = readFileSync(new URL("../inbox/src/lib/inbox.svelte.ts", import.meta.url), "utf8");
-	// TypeScript is erased by the same compiler used by the project, before rune compilation.
-	return import("typescript").then(({ default: ts }) => {
-		const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
-		const compiled = compileModule(js, { filename: "inbox.svelte.js", generate: "client" }).js.code
-			.replace(/^import .*;$/gm, "")
-			.replace("export const inbox = new InboxStore();", "return new InboxStore();");
-		return new Function("$", "api", "ApiError", "outbox", compiled)(runtime, api, class extends Error {}, {});
-	});
+	// TypeScript is erased by the same transform used by the project, before rune compilation.
+	const js = (await transformWithOxc(source, "inbox.svelte.ts")).code;
+	const compiled = compileModule(js, { filename: "inbox.svelte.js", generate: "client" }).js.code
+		.replace(/^import .*;$/gm, "")
+		.replace("export const inbox = new InboxStore();", "return new InboxStore();");
+	return new Function("$", "api", "ApiError", "outbox", compiled)(runtime, api, class extends Error {}, {});
 }
 const oldChat = { id: "c", network: "N", participants: [], modelPrivacy: { chatExcluded: false, networkExcluded: false }, importance: { motivo: "OLD REVOKED" } };
 const revoked = { ...oldChat, modelPrivacy: { chatExcluded: true, networkExcluded: false }, importance: undefined };

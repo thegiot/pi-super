@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { IconName } from "$lib/icon-name";
+	import type { IconName } from "#lib/icon-name.ts";
 
 	/** Lucide-style 24 px strokes, hand-written: no icon dependency. */
 	const paths: Record<IconName, string[]> = {

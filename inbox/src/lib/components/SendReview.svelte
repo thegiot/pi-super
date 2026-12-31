@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick } from "svelte";
-	import { outbox, outboxErrorText } from "$lib/outbox.svelte";
-	import { inbox } from "$lib/inbox.svelte";
-	import { composer } from "$lib/composer.svelte";
+	import { outbox, outboxErrorText } from "#lib/outbox.svelte.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { composer } from "#lib/composer.svelte.ts";
 	import IconButton from "./IconButton.svelte";
 	import Icon from "./Icon.svelte";
 
@@ -110,7 +110,7 @@
 				<dd class="exact">{session.text}</dd>
 			</div>
 		</dl>
-		<p class="count" class:over={overLimit}>{charLine}</p>
+		<p class={["count", { over: overLimit }]}>{charLine}</p>
 	{/snippet}
 
 	<div class="scrim" role="presentation" onclick={close}></div>

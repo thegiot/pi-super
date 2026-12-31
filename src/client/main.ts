@@ -312,7 +312,7 @@ function resetTerminalInput(): void {
 term.onData((d) => send(enc.encode(d)));
 term.onBinary((d) => send(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));
 
-function send(data: Uint8Array | object): void {
+function send(data: Uint8Array<ArrayBuffer> | object): void {
 	const ws = state.ws;
 	if (!ws || ws.readyState !== WebSocket.OPEN) return;
 	if (data instanceof Uint8Array) ws.send(data);

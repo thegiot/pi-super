@@ -26,6 +26,8 @@ writeFileSync(
 	JSON.stringify({
 		compilerOptions: {
 			outDir: OUT,
+			// TypeScript 6+ no longer infers it from the input files
+			rootDir: new URL("../src/client/", import.meta.url).pathname,
 			module: "esnext",
 			moduleResolution: "bundler",
 			target: "es2022",
