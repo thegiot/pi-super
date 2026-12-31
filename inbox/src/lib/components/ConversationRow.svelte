@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { base } from "$app/paths";
-	import type { ChatSummary } from "$lib/api";
-	import { inbox } from "$lib/inbox.svelte";
-	import { previewLine, reasonChips, relativeShort } from "$lib/format";
+	import { resolve } from "$app/paths";
+	import type { ChatSummary } from "#lib/api.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { previewLine, reasonChips, relativeShort } from "#lib/format.ts";
 	import Avatar from "./Avatar.svelte";
 	import Chip from "./Chip.svelte";
 	import NetworkBadge from "./NetworkBadge.svelte";
@@ -15,9 +15,8 @@
 </script>
 
 <a
-	class="row"
-	class:highlighted
-	href="{base}/chat/{encodeURIComponent(chat.id)}"
+	class={["row", { highlighted }]}
+	href={resolve("/chat/[id]", { id: encodeURIComponent(chat.id) })}
 	aria-current={selected ? "true" : undefined}
 	aria-label="{chat.title}, {chat.network}{chat.unreadCount > 0 ? `, ${chat.unreadCount} non letti` : ''}"
 >

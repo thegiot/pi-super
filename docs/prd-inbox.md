@@ -489,7 +489,8 @@ L'issue chiede SvelteKit. Il client attuale è TypeScript senza framework; le al
 **Proposta: A**, sviluppata in un worktree e integrata quando M1 è utilizzabile ([D4](#19-decisioni-per-il-proprietario)).
 Va tenuto conto che il fork diverge da upstream a ogni aggiunta di questo tipo. Il progetto SvelteKit
 usa Bun, con dipendenze e lockfile nella propria cartella; il resto del repository resta su npm
-([D9](#19-decisioni-per-il-proprietario)).
+([D9](#19-decisioni-per-il-proprietario); dal 31 dicembre 2026 tutto il repository usa Bun, con un
+solo `bun.lock` e `inbox` come workspace).
 
 Punto d'ingresso: un pulsante nella barra superiore di pi-super, accanto a quello degli agenti, con
 il conteggio di *Da rispondere*.
@@ -753,7 +754,7 @@ Esito del riesame con il proprietario (17 novembre 2026): tutte le proposte acce
 | **D6** | *Segna come letto* dall'inbox | Non nell'MVP. In seguito come azione esplicita, mai automatica | Accettata |
 | **D7** | Quali chat possono essere inviate al fornitore del modello, e se è ammessa la valutazione in background (M4) | MVP: solo su richiesta, per la chat aperta. Possibilità di escludere singole chat o reti | Accettata |
 | **D8** | Conservazione: testo dei messaggi inviati nel registro, conversazioni con l'assistente | Testo fino allo stato finale, poi solo impronta. Conversazioni non conservate | Accettata |
-| **D9** | Gestore dei pacchetti per la parte nuova (il repository usa npm) | Restare su npm per non avere due gestori nello stesso repository | Cambiata: la parte nuova (il progetto SvelteKit in una cartella propria) usa Bun; il resto del repository resta su npm |
+| **D9** | Gestore dei pacchetti per la parte nuova (il repository usa npm) | Restare su npm per non avere due gestori nello stesso repository | Cambiata: la parte nuova (il progetto SvelteKit in una cartella propria) usa Bun; il resto del repository resta su npm. Superata il 31 dicembre 2026: Bun per tutto il repository |
 | **D10** | Finestra di attenzione di *Da rispondere* | 14 giorni, modificabile | Accettata |
 | **D11** | Chat di prova per l'invio reale in M3 | — | Chat WeChat con Poesi. WeChat non dichiara la lunghezza massima e non supporta modifica né reazioni: è anche il caso più severo per i controlli di capacità |
 | **D12** | Come invocare l'assistente dell'inbox, dopo lo spike I4 | Chiamata diretta dal server pi-super allo stesso modello di `chatassistant`, senza strumenti né sessioni salvate | Accettata (17 novembre 2026) |

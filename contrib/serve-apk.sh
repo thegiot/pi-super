@@ -5,12 +5,12 @@
 # needs a cable and USB debugging. A phone on the tailnet can always open a URL, and
 # nobody wants to type one, hence the QR code.
 #
-# Usage: contrib/serve-apk.sh   (after npm run build:android)
+# Usage: contrib/serve-apk.sh   (after bun run build:android)
 set -eu
 root=$(git rev-parse --show-toplevel)
 apk="$root/android/app/build/outputs/apk/debug/app-debug.apk"
 port=8765
-[ -f "$apk" ] || { echo "no APK at $apk — run npm run build:android first" >&2; exit 1; }
+[ -f "$apk" ] || { echo "no APK at $apk — run bun run build:android first" >&2; exit 1; }
 ip=$(tailscale ip -4 | head -1)
 dir=/tmp/pi-super-apk
 mkdir -p "$dir"

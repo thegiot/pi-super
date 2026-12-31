@@ -1,11 +1,11 @@
 <script lang="ts">
-	import "$lib/tokens.css";
+	import "#lib/tokens.css";
 	import { onMount, untrack } from "svelte";
 	import { page } from "$app/state";
-	import { inbox } from "$lib/inbox.svelte";
-	import ListPane from "$lib/components/ListPane.svelte";
-	import AssistantPanel from "$lib/components/AssistantPanel.svelte";
-	import { assistant } from "$lib/assistant.svelte";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import ListPane from "#lib/components/ListPane.svelte";
+	import AssistantPanel from "#lib/components/AssistantPanel.svelte";
+	import { assistant } from "#lib/assistant.svelte.ts";
 
 	let { children } = $props();
 
@@ -35,7 +35,7 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
-<div class="shell" class:wide={inbox.wide}>
+<div class={["shell", { wide: inbox.wide }]}>
 	{#if inbox.wide || !chatRoute}
 		<div class="list-col">
 			<ListPane {selectedId} />

@@ -3,11 +3,16 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import compiler from "../inbox/node_modules/svelte/compiler/index.js";
 import * as runtime from "../inbox/node_modules/svelte/src/internal/client/index.js";
-import ts from "typescript";
+import { transformWithOxc } from "vite";
 
-function compile(path, runes = false) {
+// TypeScript is erased up front by Vite's own transform: TypeScript 7 has no `transpileModule`,
+// and `api.ts` uses parameter properties, which Node's type stripping rejects.
+const erased = new Map(await Promise.all(["api.ts", "composer.svelte.ts", "assistant.svelte.ts", "outbox.svelte.ts"].map(async (path) => {
 	const source = readFileSync(new URL(`../inbox/src/lib/${path}`, import.meta.url), "utf8");
-	const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
+	return [path, (await transformWithOxc(source, path)).code];
+})));
+function compile(path, runes = false) {
+	const js = erased.get(path);
 	return (runes ? compiler.compileModule(js, { filename: path.replace(/\.ts$/, ".js"), generate: "client" }).js.code : js)
 		.replace(/^import .*;$/gm, "").replace(/\bexport /g, "");
 }

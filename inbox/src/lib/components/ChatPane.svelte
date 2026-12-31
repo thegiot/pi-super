@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { tick } from "svelte";
-	import { base } from "$app/paths";
+	import { resolve } from "$app/paths";
 	import { goto } from "$app/navigation";
-	import { inbox } from "$lib/inbox.svelte";
-	import { accountStatusText, dayLabel, sameDay } from "$lib/format";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { accountStatusText, dayLabel, sameDay } from "#lib/format.ts";
 	import TopBar from "./TopBar.svelte";
 	import Banner from "./Banner.svelte";
 	import EmptyState from "./EmptyState.svelte";
@@ -14,9 +14,9 @@
 	import OverflowMenu from "./OverflowMenu.svelte";
 	import IconButton from "./IconButton.svelte";
 	import Icon from "./Icon.svelte";
-	import { assistant } from "$lib/assistant.svelte";
-	import { composer, quoteOf } from "$lib/composer.svelte";
-	import { outbox } from "$lib/outbox.svelte";
+	import { assistant } from "#lib/assistant.svelte.ts";
+	import { composer, quoteOf } from "#lib/composer.svelte.ts";
+	import { outbox } from "#lib/outbox.svelte.ts";
 
 	let { id }: { id: string } = $props();
 
@@ -29,7 +29,7 @@
 	const sendable = $derived(chat !== null && chat !== undefined && !chat.readOnly && !chat.archived);
 	const outboxPending = $derived(chat ? outbox.pendingFor(chat.id) : []);
 
-	function reply(m: import("$lib/api").MessageView) {
+	function reply(m: import("#lib/api.ts").MessageView) {
 		if (!chat) return;
 		composer.setReply(chat.id, quoteOf(m));
 	}
@@ -73,7 +73,7 @@
 	});
 
 	function onkeydown(e: KeyboardEvent) {
-		if (e.key === "Escape" && !inbox.wide && !assistant.open && !outbox.review) void goto(`${base}/`);
+		if (e.key === "Escape" && !inbox.wide && !assistant.open && !outbox.review) void goto(resolve("/"));
 	}
 </script>
 
@@ -82,7 +82,7 @@
 <section class="pane" aria-label="Chat">
 	<TopBar title={chat?.title ?? "Chat"} subtitle={subtitle}>
 		{#snippet leading()}
-			<a class="back" href="{base}/" aria-label="Torna alle chat" data-sveltekit-noscroll>
+			<a class="back" href={resolve("/")} aria-label="Torna alle chat" data-sveltekit-noscroll>
 				<Icon name="arrow-left" />
 			</a>
 		{/snippet}
@@ -116,7 +116,7 @@
 	{#if inbox.chatError}
 		<EmptyState icon="alert-triangle" title={inbox.chatError}>
 			{#snippet actions()}
-				<a class="btn" href="{base}/">Torna alle chat</a>
+				<a class="btn" href={resolve("/")}>Torna alle chat</a>
 			{/snippet}
 		</EmptyState>
 	{:else}

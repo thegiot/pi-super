@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from "svelte";
-	import { assistant } from "$lib/assistant.svelte";
-	import { inbox } from "$lib/inbox.svelte";
+	import { assistant } from "#lib/assistant.svelte.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
 	let { chatId }: { chatId: string } = $props();
 	const selection = $derived(assistant.settings[chatId]);
 	const engine = $derived(assistant.options?.engines.find((item) => item.id === selection?.engine));

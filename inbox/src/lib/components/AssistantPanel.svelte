@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from "svelte";
-	import { assistant, assistantErrorText } from "$lib/assistant.svelte";
-	import type { AssistantIntent } from "$lib/api";
-	import { inbox } from "$lib/inbox.svelte";
+	import { assistant, assistantErrorText } from "#lib/assistant.svelte.ts";
+	import type { AssistantIntent } from "#lib/api.ts";
+	import { inbox } from "#lib/inbox.svelte.ts";
 	import IconButton from "./IconButton.svelte";
 	import Icon from "./Icon.svelte";
 	import ModelControls from "./ModelControls.svelte";

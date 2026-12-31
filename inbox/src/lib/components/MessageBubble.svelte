@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { MessageView } from "$lib/api";
-	import { clock, kindLabel } from "$lib/format";
+	import type { MessageView } from "#lib/api.ts";
+	import { clock, kindLabel } from "#lib/format.ts";
 	import Attachment from "./Attachment.svelte";
 	import Icon from "./Icon.svelte";
 
@@ -25,7 +25,7 @@
 	});
 </script>
 
-<article class="bubble" class:sent={message.isSender} class:received={!message.isSender} aria-label={message.isSender ? "Tuo messaggio" : undefined}>
+<article class={["bubble", message.isSender ? "sent" : "received"]} aria-label={message.isSender ? "Tuo messaggio" : undefined}>
 	{#if onReply}
 		<button type="button" class="reply-btn" aria-label="Rispondi a questo messaggio" onclick={() => onReply(message)}>
 			<Icon name="corner-up-left" size={16} />
@@ -50,7 +50,7 @@
 		{/if}
 	{/if}
 	{#if message.reactions.length > 0}
-		<p class="reactions" aria-label="Reazioni">
+		<p class="reactions" role="group" aria-label="Reazioni">
 			{message.reactions.map((r) => `${r.key} ${r.count}`).join("  ")}
 		</p>
 	{/if}

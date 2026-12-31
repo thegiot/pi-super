@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { fileSize, kindLabel } from "$lib/format";
-	import type { MessageView } from "$lib/api";
+	import { fileSize, kindLabel } from "#lib/format.ts";
+	import type { MessageView } from "#lib/api.ts";
 	import Icon from "./Icon.svelte";
 
 	let { attachment }: { attachment: MessageView["attachments"][number] } = $props();

@@ -74,7 +74,7 @@ if (!existsSync(EMULATOR) || !existsSync(ADB)) {
 	process.exit(0);
 }
 if (!existsSync(APK)) {
-	console.log("SKIP  no debug APK — run `npm run build:android` first");
+	console.log("SKIP  no debug APK — run `bun run build:android` first");
 	process.exit(0);
 }
 

@@ -84,7 +84,7 @@ The bridge is `WebViewCompat.addWebMessageListener` scoped to the configured ori
 ## Building and installing
 
 ```sh
-npm run build:android          # or: cd android && ./gradlew assembleDebug
+bun run build:android          # or: cd android && ./gradlew assembleDebug
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -182,7 +182,7 @@ replace the page.
 
 ## Testing
 
-* `node tests/native-call.test.mjs` (part of `npm test`) — the bridge contract, both
+* `node tests/native-call.test.mjs` (part of `bun run test`) — the bridge contract, both
   directions, with a fake `window.PiNative`. Catches the failure mode where a message name
   drifts and voice mode quietly goes back to media audio.
 * `node tests/android-call.mjs` — boots a headless emulator, installs the APK, drives the

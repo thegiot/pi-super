@@ -18,12 +18,12 @@ root=$(git rev-parse --show-toplevel) || exit 0
 cd "$root" || exit 0
 
 # only code changes matter; docs and screenshots do not need a restart
-if ! git diff-tree --no-commit-id --name-only -r HEAD | grep -qE '^(src/|package(-lock)?\.json|vite\.config\.ts|tsconfig)'; then
+if ! git diff-tree --no-commit-id --name-only -r HEAD | grep -qE '^(src/|package\.json|bun\.lock|vite\.config\.ts|tsconfig)'; then
 	exit 0
 fi
 
 echo "post-commit: rebuilding pi-super…"
-if ! npm run build >/tmp/pi-super-post-commit.log 2>&1; then
+if ! bun run build >/tmp/pi-super-post-commit.log 2>&1; then
 	echo "post-commit: BUILD FAILED — the running server still has the old code"
 	echo "post-commit: see /tmp/pi-super-post-commit.log"
 	exit 0

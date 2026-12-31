@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { base } from "$app/paths";
-	import { inbox } from "$lib/inbox.svelte";
-	import { clock, updatedText } from "$lib/format";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import { clock, updatedText } from "#lib/format.ts";
 	import TopBar from "./TopBar.svelte";
 	import IconButton from "./IconButton.svelte";
 	import Banner from "./Banner.svelte";

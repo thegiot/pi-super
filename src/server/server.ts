@@ -853,7 +853,7 @@ export function createServer(cfg: Config, token: string): SuperServer {
 		if (!existsSync(file) || statSync(file).isDirectory()) file = join(cfg.clientDir, "index.html");
 		if (!existsSync(file)) {
 			res.writeHead(500, { "content-type": "text/plain" });
-			res.end("client build missing — run `npm run build`\n");
+			res.end("client build missing — run `bun run build`\n");
 			return;
 		}
 		res.writeHead(200, {

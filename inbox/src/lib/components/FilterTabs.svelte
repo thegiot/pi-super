@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { inbox } from "$lib/inbox.svelte";
-	import type { ChatFilter } from "$lib/api";
+	import { inbox } from "#lib/inbox.svelte.ts";
+	import type { ChatFilter } from "#lib/api.ts";
 
 	const tabs: { id: ChatFilter; label: string }[] = [
 		{ id: "reply", label: "Da rispondere" },
@@ -30,9 +30,7 @@
 			id="tab-{t.id}"
 			type="button"
 			role="tab"
-			class="tab"
-			class:selected={inbox.filter === t.id}
-			class:dim={inbox.degraded}
+			class={["tab", { selected: inbox.filter === t.id, dim: inbox.degraded }]}
 			aria-selected={inbox.filter === t.id}
 			tabindex={inbox.filter === t.id ? 0 : -1}
 			onclick={() => inbox.setFilter(t.id)}

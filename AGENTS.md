@@ -7,7 +7,7 @@ pi-super is a **long-running server** (usually `systemctl --user` — see
 for a genuinely nasty debugging session:
 
 - **client** (`src/client/**`): served from `dist/client` on disk per request, and the
-  build hash in `hello`/`pong` makes open phones reload themselves. Lands after `npm run
+  build hash in `hello`/`pong` makes open phones reload themselves. Lands after `bun run
   build`, no restart.
 - **server** (`src/server/**`, `src/meta/**`): lives in the running process. A stale server
   keeps happily serving the *new* client, then **silently ignores** every new control
@@ -17,7 +17,7 @@ for a genuinely nasty debugging session:
 So, after touching server code:
 
 ```sh
-npm run build && systemctl --user restart pi-super   # or restart however it was started
+bun run build && systemctl --user restart pi-super   # or restart however it was started
 ```
 
 `contrib/hooks/post-commit` does this automatically (`git config core.hooksPath
@@ -32,7 +32,7 @@ explicitly that the server was restarted.
 
 ## Testing
 
-- `npm test` — unit tests, no tmux needed. **Always run it under `timeout`**: a bug that
+- `bun run test` (not `bun test`, a different runner) — unit tests, no tmux needed. **Always run it under `timeout`**: a bug that
   leaks a child process hangs `node --test` forever rather than failing.
 - `node tests/mobile-shots.mjs` — real headless Chrome with Pixel metrics against a real
   throwaway tmux; drives touch gestures, writes screenshots to `/tmp/pi-super-shots/` and
@@ -44,15 +44,17 @@ explicitly that the server was restarted.
 
 ## Finishing a change
 
-Carry every change through to the end without being asked: typecheck (`npm run
-typecheck`), `npm test`, then commit. The post-commit hook builds and restarts the live
-server. If Android code changed, also build the APK (`npm run build:android`), run
+Carry every change through to the end without being asked: typecheck (`bun run
+typecheck`), `bun run test`, then commit. The post-commit hook builds and restarts the live
+server. If Android code changed, also build the APK (`bun run build:android`), run
 `contrib/serve-apk.sh`, and paste the QR code it prints into your reply (in a code block)
 together with the URL as a link. That is how the APK gets onto the phone: no typing, no
 adb, no Taildrop. Only stop short of committing when told to.
 
 ## Conventions
 
+- Bun manages dependencies (one `bun.lock`, `inbox/` is a workspace, shared versions in the
+  root `catalog`); the server itself runs on Node.
 - No formatter is configured (prettier's defaults fight the house style: tabs, wide lines).
   Match the surrounding code; do not reformat files you touch.
 - Comments explain *why*, especially the non-obvious constraint that forced the shape of
